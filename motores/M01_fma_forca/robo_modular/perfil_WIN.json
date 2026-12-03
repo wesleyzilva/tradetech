@@ -1,0 +1,50 @@
+{
+  "nome": "WIN",
+  "ativo_tipo": "WIN",
+  "ponto_rs": 0.2,
+  "tick": 5.0,
+  "barra_min": 15,
+  "janela": [
+    9,
+    12
+  ],
+  "motor": "forca_ma",
+  "motor_prm": {
+    "periodo_vol": 20,
+    "corte": 70.0,
+    "corte_intenso": 85.0
+  },
+  "n_fortes": 4,
+  "sl": 300.0,
+  "tp": 360.0,
+  "maxbar": 6,
+  "be_gatilho": 0.0,
+  "be_offset": 0.0,
+  "bloqueio_emenda": 20,
+  "usar_feriado_us": false,
+  "usar_vencimento": true,
+  "permite_ultima_barra": false,
+  "capital_rs": 10000.0,
+  "risco_pct": 1.0,
+  "max_contratos": 1,
+  "colunas": {
+    "data": 1,
+    "hora": 2,
+    "o": 3,
+    "h": 4,
+    "l": 5,
+    "c": 6,
+    "vol": 8
+  },
+  "aprovacao": {
+    "pf_min": 1.2,
+    "edge_p_min": 0.0,
+    "n_min": 100,
+    "anos_pos_frac": 0.8,
+    "dd_max_rs": 3000.0,
+    "p_adj_max": 0.1,
+    "wf_pf_min": 1.0,
+    "custo_gate": "base"
+  },
+  "notas": "WIN mini-indice, 15min. Parametros validados SO na amostra (ver NORTH_STAR). Nada aprovado para dinheiro real."
+}

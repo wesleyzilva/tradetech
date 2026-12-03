@@ -32,6 +32,7 @@
 | `teses/reversao/` | hipótese R01 (contrapressão) |
 | `robos/` | fontes NTSL V10–V18, `RAID_LOG.md`, `HISTORICO-RESULTADOS.md`, `Results/` do simulador, `GUIA_OPERACIONAL_WIN.md` (antigo README) |
 | `backtests_legados/` | scripts de backtest/diagnóstico anteriores (leem `dados/candles/` pelos lotes padrão) |
+| `robo_modular/` | robô NTSL V21 (**candidato, não validado**), laboratório Python com portões G0–G7 e manual de construção; ver o `README.md` da pasta |
 
 ## Como reproduzir (exemplos)
 

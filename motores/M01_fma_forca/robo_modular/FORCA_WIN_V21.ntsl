@@ -1,0 +1,533 @@
+{
+  ============================================================================
+  FORCA_WIN V21  -  robo modular de sequencia de forca (WIN mini-indice, 15 min)
+  Gerado a partir do laboratorio forca_lab.py. Manual: FORCA_ROBO_MODULAR.md
+  ============================================================================
+
+  STATUS (honesto): nenhum edge foi provado para dinheiro real (NORTH_STAR).
+  Os backtests anteriores sao pre-correcao e SEM custos. Este robo existe para
+  passar pelos gates G6a (replay de fidelidade), G6b (simulador em tempo real)
+  e G7 (1 contrato, medir custos reais). NAO foi compilado pelo autor: cole no
+  editor do Profit, compile, e se aparecer erro mande a mensagem exata.
+
+  REGRA (a mesma do laboratorio, candidato v20_09):
+    entra no FECHAMENTO do candle que completa N candles fortes seguidos
+    (|F| >= 70) no mesmo lado, so entre HoraInicio e HoraFim, em dia seguro.
+    Saidas: stop e alvo (OCO enviado pelo codigo), tempo (MaxBarrasEmPosicao
+    candles) e fim da janela. Nao entra no ultimo candle da janela.
+
+  MODULOS (cada bloco abaixo e uma camada que se troca sem mexer nas outras):
+    M0 perfil do ativo    M1 calendario (funcoes)   M2 motor F = Massa x Aceleracao
+    M3 contexto (dia seguro, gancho de contexto)    M4 gatilho (sequencia)
+    M5 payoff/saida       M6 risco (qtd, limites)   M7 execucao (ordens, OCO)
+    M8 alertas e cores    M9 diagnostico
+
+  PLATAFORMA (confira antes de ligar):
+    1. Ativo = contrato vigente (ex.: WINZ26), grafico de 15 min.
+    2. Automacao no modo "enviar ordens no fechamento do candle" (padrao).
+    3. Quantidade por ordem = 1 e Posicao maxima = 1 (a Posicao maxima manda
+       mais que o codigo).
+    4. NAO configure OCO na automacao: se configurar, as coberturas do codigo
+       sao ignoradas.
+    5. Rode 1 pregao com ModoDiagnostico(true) (sem ordens) e leia o console.
+       Na 1a semana do simulador use LogDetalhado(true) (veja o manual, cap. 10).
+    6. Para comparar com o laboratorio, zere os tres limites de risco.
+
+  ATUALIZE OS CALENDARIOS TODO ANO (M1). Depois de 31/12/2027 o filtro deixa de
+  proteger sem dar erro. Regere com: python forca_lab.py calendario --anos 2028
+}
+
+input
+  // ---------------- M0. PERFIL DO ATIVO (troque aqui ao mudar de ativo) ----
+  TipoAtivo(1);                // 1 = WIN | 2 = WDO (template, NAO validado)
+  TickPontos(5.0);             // WIN 5 pts | WDO 0.5
+  PontoValorReais(0.20);       // R$ por ponto e por contrato: WIN 0.20 | WDO 10.00
+
+  // ---------------- M2. MOTOR ---------------------------------------------
+  ForcaMinimaForte(70.0);
+  ForcaIntensa(85.0);
+  PeriodoMediaVolume(20);
+
+  // ---------------- M4. GATILHO e JANELA ----------------------------------
+  CandlesFortesSeq(4);
+  HoraInicio(9);
+  HoraFim(12);
+
+  // ---------------- M5. PAYOFF / SAIDA ------------------------------------
+  StopLoss(300.0);
+  TakeProfit(360.0);
+  MaxBarrasEmPosicao(6);
+  FolgaStopPts(20.0);          // o limite do stop-limit fica FolgaStopPts alem do stop
+  BEGatilhoPts(0.0);           // 0 = desligado. >0: quando o lucro maximo chega a X pts, o stop vai para a entrada + BEOffsetPts
+  BEOffsetPts(0.0);
+
+  // ---------------- M3. CONTEXTO (calendario) -----------------------------
+  UsarFiltroDiaUtil(true);
+  UsarFiltroFeriadoBR(true);
+  UsarFiltroDiaParcial(true);
+  UsarFiltroFeriadoUS(false);  // ligar para WDO
+  UsarFiltroVencimento(true);
+
+  // ---------------- M6. RISCO ---------------------------------------------
+  CapitalReais(10000.0);
+  RiscoPorcentagem(1.0);
+  MaxContratos(1);
+  LimitePerdaDiaReais(150.0);  // 0 = desligado (2,5 stops de 1 contrato)
+  MaxPerdasSeguidas(8);        // 0 = desligado. Limitador de dano, NAO detector de edge. Troque pelo p99 do G5 com os seus trades
+  LimiteDrawdownReais(750.0);  // 0 = desligado. Idem (R$ por conta, nao por contrato)
+
+  // ---------------- M7. EXECUCAO e CONTROLE -------------------------------
+  HabilitarOperacoes(true);
+  ConfirmoValidacaoLab(false); // true = voce rodou o laboratorio com ESTES parametros
+  ProtegeReprocessamento(false);
+  ModoDiagnostico(false);      // true = nao envia ordem, so escreve no console
+  LogDetalhado(false);         // true = uma linha de console por execucao (para o simulador)
+
+  // ---------------- M8. ALERTAS -------------------------------------------
+  MostrarAlertas(true);
+  AlertarMudancaDeCor(true);
+
+var
+  // motor
+  fCorpo, fRange, fVolMedia, fMassa, fAcel, fForca : float;
+  iZonaAtual, iZonaAnterior, r, g, b : integer;
+  // tempo e idempotencia
+  iData, iHHMM, iDataAnt, iHHMMAnt : integer;
+  fMinAb, fMinFe : float;
+  bNovo : boolean;
+  // contexto e gatilho
+  bDiaSeguro, bJanela, bVenc : boolean;
+  iSeqCompra, iSeqVenda : integer;
+  // posicao e execucao
+  bPos, bComprado, bVendido, bTinhaPos, bSaiuNoCandle, bFechando, bFecharAgora : boolean;
+  iBarras : integer;
+  fQtd, fBase, fMFE, fFav, fStopNivel : float;
+  bBEAtivo : boolean;
+  // risco
+  bBloqueioDia, bHalt, bParamsRef, bPodeOperar, bIniciou : boolean;
+  iPerdasSeguidas, iAvisoLock : integer;
+  fAutoRes, fAutoAnt, fPicoRes, fMultContexto : float;
+
+Function MinutosHHMM(iT : Integer) : Float;
+begin
+  MinutosHHMM := Floor(iT / 100.0) * 60.0 + Mod(iT, 100);
+end;
+
+Function HHMMdeMinutos(fM : Float) : Float;
+begin
+  HHMMdeMinutos := Floor(fM / 60.0) * 100.0 + (fM - Floor(fM / 60.0) * 60.0);
+end;
+
+Function ArredTick(fPreco : Float; fTick : Float) : Float;
+begin
+  ArredTick := Round(fPreco / fTick) * fTick;
+end;
+
+Function NivelStop(bLong : Boolean; bBE : Boolean; fEntr : Float; fSL : Float; fOff : Float) : Float;
+begin
+  if bLong then
+  begin
+    if bBE then NivelStop := fEntr + fOff else NivelStop := fEntr - fSL;
+  end
+  else
+  begin
+    if bBE then NivelStop := fEntr - fOff else NivelStop := fEntr + fSL;
+  end;
+end;
+
+// ===== CALENDARIO GERADO por forca_lab.py (1.0 (2026-12-02)) - anos 2026,2027 =====
+// Datas no formato NTSL 1AAMMDD. CONFIRME no calendario oficial da B3 antes de operar.
+
+// Feriados B3 (dias uteis)
+Function EhFeriadoBR(iD : Integer): Boolean;
+begin
+  EhFeriadoBR :=
+    (iD = 1260101) or   // Confraternizacao Universal
+    (iD = 1260216) or   // Carnaval (segunda)
+    (iD = 1260217) or   // Carnaval (terca)
+    (iD = 1260403) or   // Sexta-feira Santa
+    (iD = 1260421) or   // Tiradentes
+    (iD = 1260501) or   // Dia do Trabalho
+    (iD = 1260604) or   // Corpus Christi
+    (iD = 1260907) or   // Independencia
+    (iD = 1261012) or   // Nossa Senhora Aparecida
+    (iD = 1261102) or   // Finados
+    (iD = 1261120) or   // Consciencia Negra
+    (iD = 1261225) or   // Natal
+    (iD = 1270101) or   // Confraternizacao Universal
+    (iD = 1270208) or   // Carnaval (segunda)
+    (iD = 1270209) or   // Carnaval (terca)
+    (iD = 1270326) or   // Sexta-feira Santa
+    (iD = 1270421) or   // Tiradentes
+    (iD = 1270527) or   // Corpus Christi
+    (iD = 1270907) or   // Independencia
+    (iD = 1271012) or   // Nossa Senhora Aparecida
+    (iD = 1271102) or   // Finados
+    (iD = 1271115);   // Proclamacao da Republica
+end;
+
+// Dias atipicos: Quarta de Cinzas, vesperas de Natal/Ano Novo
+Function EhDiaParcial(iD : Integer): Boolean;
+begin
+  EhDiaParcial :=
+    (iD = 1260218) or   // Quarta de Cinzas (abre 13h)
+    (iD = 1261224) or   // Vespera de Natal (parcial)
+    (iD = 1261231) or   // Fim de ano (parcial)
+    (iD = 1270210) or   // Quarta de Cinzas (abre 13h)
+    (iD = 1271224) or   // Vespera de Natal (parcial)
+    (iD = 1271231);   // Fim de ano (parcial)
+end;
+
+// Feriados NYSE (dias uteis)
+Function EhFeriadoUS(iD : Integer): Boolean;
+begin
+  EhFeriadoUS :=
+    (iD = 1260101) or   // New Year's Day
+    (iD = 1260119) or   // MLK Day
+    (iD = 1260216) or   // Presidents Day
+    (iD = 1260403) or   // Good Friday
+    (iD = 1260525) or   // Memorial Day
+    (iD = 1260619) or   // Juneteenth
+    (iD = 1260703) or   // Independence Day
+    (iD = 1260907) or   // Labor Day
+    (iD = 1261126) or   // Thanksgiving
+    (iD = 1261225) or   // Christmas
+    (iD = 1270101) or   // New Year's Day
+    (iD = 1270118) or   // MLK Day
+    (iD = 1270215) or   // Presidents Day
+    (iD = 1270326) or   // Good Friday
+    (iD = 1270531) or   // Memorial Day
+    (iD = 1270618) or   // Juneteenth
+    (iD = 1270705) or   // Independence Day
+    (iD = 1270906) or   // Labor Day
+    (iD = 1271125) or   // Thanksgiving
+    (iD = 1271224);   // Christmas
+end;
+
+// Vencimento WIN: quarta mais proxima do dia 15, meses pares
+Function EhVencimentoWIN(iD : Integer): Boolean;
+begin
+  EhVencimentoWIN :=
+    (iD = 1260218) or   // WING26 (vencimento)
+    (iD = 1260415) or   // WINJ26 (vencimento)
+    (iD = 1260617) or   // WINM26 (vencimento)
+    (iD = 1260812) or   // WINQ26 (vencimento)
+    (iD = 1261014) or   // WINV26 (vencimento)
+    (iD = 1261216) or   // WINZ26 (vencimento)
+    (iD = 1270217) or   // WING27 (vencimento)
+    (iD = 1270414) or   // WINJ27 (vencimento)
+    (iD = 1270616) or   // WINM27 (vencimento)
+    (iD = 1270818) or   // WINQ27 (vencimento)
+    (iD = 1271013) or   // WINV27 (vencimento)
+    (iD = 1271215);   // WINZ27 (vencimento)
+end;
+
+// Vencimento WDO: 1o dia util do mes
+Function EhVencimentoWDO(iD : Integer): Boolean;
+begin
+  EhVencimentoWDO :=
+    (iD = 1260102) or   // WDOF26 (vencimento)
+    (iD = 1260202) or   // WDOG26 (vencimento)
+    (iD = 1260302) or   // WDOH26 (vencimento)
+    (iD = 1260401) or   // WDOJ26 (vencimento)
+    (iD = 1260504) or   // WDOK26 (vencimento)
+    (iD = 1260601) or   // WDOM26 (vencimento)
+    (iD = 1260701) or   // WDON26 (vencimento)
+    (iD = 1260803) or   // WDOQ26 (vencimento)
+    (iD = 1260901) or   // WDOU26 (vencimento)
+    (iD = 1261001) or   // WDOV26 (vencimento)
+    (iD = 1261103) or   // WDOX26 (vencimento)
+    (iD = 1261201) or   // WDOZ26 (vencimento)
+    (iD = 1270104) or   // WDOF27 (vencimento)
+    (iD = 1270201) or   // WDOG27 (vencimento)
+    (iD = 1270301) or   // WDOH27 (vencimento)
+    (iD = 1270401) or   // WDOJ27 (vencimento)
+    (iD = 1270503) or   // WDOK27 (vencimento)
+    (iD = 1270601) or   // WDOM27 (vencimento)
+    (iD = 1270701) or   // WDON27 (vencimento)
+    (iD = 1270802) or   // WDOQ27 (vencimento)
+    (iD = 1270901) or   // WDOU27 (vencimento)
+    (iD = 1271001) or   // WDOV27 (vencimento)
+    (iD = 1271101) or   // WDOX27 (vencimento)
+    (iD = 1271201);   // WDOZ27 (vencimento)
+end;
+
+
+begin
+
+  // ==========================================================================
+  // M7a. IDENTIDADE DO CANDLE (a plataforma pode reprocessar o mesmo candle)
+  // bNovo = primeira execucao deste candle. So nela atualizamos contadores.
+  // ==========================================================================
+  iHHMM := Time();
+  if iHHMM > 2400 then iHHMM := Floor(iHHMM / 100.0);
+  iData := Date();
+  fMinAb := MinutosHHMM(iHHMM);
+  fMinFe := fMinAb + BarDuration();
+
+  bNovo := (iData <> iDataAnt) or (iHHMM <> iHHMMAnt);
+  if ProtegeReprocessamento then
+  begin
+    if (iData >= Today()) and (CurrentTime() < HHMMdeMinutos(fMinFe)) then bNovo := false;
+  end;
+
+  if bNovo and (iData <> iDataAnt) then
+  begin
+    bBloqueioDia := false;
+    iSeqCompra := 0;
+    iSeqVenda := 0;
+  end;
+
+  // ==========================================================================
+  // M2. MOTOR  F = Massa x Aceleracao  (unica formula do sistema)
+  // ==========================================================================
+  fCorpo := Close - Open;
+  fRange := High - Low;
+  if fRange <= 0 then fRange := 0.0001;
+  fVolMedia := Media(PeriodoMediaVolume, Volume);
+  if fVolMedia <= 0 then fVolMedia := 1;
+  fMassa := fCorpo / fRange;
+  fAcel := Volume / fVolMedia;
+  fForca := fMassa * fAcel * 100;
+  if fForca > 100 then fForca := 100;
+  if fForca < -100 then fForca := -100;
+
+  if fForca >= ForcaIntensa then iZonaAtual := 2
+  else if fForca >= ForcaMinimaForte then iZonaAtual := 1
+  else if fForca <= -ForcaIntensa then iZonaAtual := -2
+  else if fForca <= -ForcaMinimaForte then iZonaAtual := -1
+  else iZonaAtual := 0;
+
+  r := 255; g := 255; b := 255;
+  if iZonaAtual = 2 then begin r := 0; g := 150; b := 0; end
+  else if iZonaAtual = 1 then begin r := 120; g := 220; b := 120; end
+  else if iZonaAtual = -2 then begin r := 180; g := 0; b := 0; end
+  else if iZonaAtual = -1 then begin r := 255; g := 120; b := 120; end;
+  PaintBar(RGB(r, g, b));
+
+  // ==========================================================================
+  // M3. CONTEXTO: dia seguro (calendario) e gancho de contexto
+  // ==========================================================================
+  bDiaSeguro := true;
+  if UsarFiltroDiaUtil and ((DayOfWeek(iData) = 0) or (DayOfWeek(iData) = 6)) then bDiaSeguro := false;
+  if UsarFiltroFeriadoBR and EhFeriadoBR(iData) then bDiaSeguro := false;
+  if UsarFiltroDiaParcial and EhDiaParcial(iData) then bDiaSeguro := false;
+  if UsarFiltroFeriadoUS and EhFeriadoUS(iData) then bDiaSeguro := false;
+  if UsarFiltroVencimento then
+  begin
+    if TipoAtivo = 1 then bVenc := EhVencimentoWIN(iData) else bVenc := EhVencimentoWDO(iData);
+    if bVenc then bDiaSeguro := false;
+  end;
+
+  // Gancho de contexto (medias moveis, regime etc.): peso do tamanho, igual ao
+  // ctx() do laboratorio. 0 = nao opera; > 0 multiplica a quantidade (so tem efeito
+  // acima de 1 contrato). Porteira binaria foi reprovada em V21 e V26: mantenha
+  // 1.0 ate o laboratorio provar o contexto com os seus dados.
+  fMultContexto := 1.0;
+
+  // ==========================================================================
+  // M4. GATILHO: contagem de candles fortes seguidos (so dentro da janela)
+  // ==========================================================================
+  bJanela := (fMinAb >= HoraInicio * 60) and (fMinAb < HoraFim * 60);
+
+  if bNovo then
+  begin
+    if bJanela and bDiaSeguro then
+    begin
+      if fForca >= ForcaMinimaForte then iSeqCompra := iSeqCompra + 1 else iSeqCompra := 0;
+      if fForca <= -ForcaMinimaForte then iSeqVenda := iSeqVenda + 1 else iSeqVenda := 0;
+    end
+    else
+    begin
+      iSeqCompra := 0;
+      iSeqVenda := 0;
+    end;
+  end;
+
+  // ==========================================================================
+  // M8. ALERTAS: som e cor a cada mudanca de zona (toca o dia todo, nao decide)
+  // ==========================================================================
+  if bNovo and MostrarAlertas and AlertarMudancaDeCor and (iZonaAtual <> iZonaAnterior) then
+  begin
+    if (iZonaAtual = 1) and (iZonaAnterior <= 0) then Alert(RGB(0, 200, 0))
+    else if (iZonaAtual = 2) and (iZonaAnterior = 1) then Alert(RGB(0, 255, 0))
+    else if (iZonaAtual = 1) and (iZonaAnterior = 2) then Alert(RGB(100, 180, 100))
+    else if (iZonaAtual = 0) and (iZonaAnterior >= 1) then Alert(RGB(180, 220, 180))
+    else if (iZonaAtual = -1) and (iZonaAnterior >= 0) then Alert(RGB(200, 0, 0))
+    else if (iZonaAtual = -2) and (iZonaAnterior = -1) then Alert(RGB(255, 60, 60))
+    else if (iZonaAtual = -1) and (iZonaAnterior = -2) then Alert(RGB(180, 100, 100))
+    else if (iZonaAtual = 0) and (iZonaAnterior <= -1) then Alert(RGB(220, 180, 180))
+    else if (iZonaAtual > 0) and (iZonaAnterior < 0) then Alert(RGB(0, 200, 0))
+    else if (iZonaAtual < 0) and (iZonaAnterior > 0) then Alert(RGB(200, 0, 0));
+  end;
+
+  // ==========================================================================
+  // M9. DIAGNOSTICO: uma linha por execucao (veja o manual, secao do console)
+  // ==========================================================================
+  bComprado := IsBought;
+  bVendido := IsSold;
+  bPos := bComprado or bVendido;
+
+  if ModoDiagnostico or LogDetalhado then
+    ConsoleLog("[DIAG] data=" + iData + " time=" + Time() + " hhmm=" + iHHMM + " dur=" + BarDuration() + " agora=" + CurrentTime() + " novo=" + BoolToString(bNovo) + " close=" + FloatToString(Close, 0) + " F=" + FloatToString(fForca, 1) + " seqC=" + iSeqCompra + " seqV=" + iSeqVenda + " janela=" + BoolToString(bJanela) + " seguro=" + BoolToString(bDiaSeguro) + " pos=" + BoolToString(bPos) + " barras=" + iBarras, RGB(170, 170, 170));
+
+  // ==========================================================================
+  // M6. RISCO: estado da posicao, sequencia de perdas, drawdown, perda do dia
+  // ==========================================================================
+  if bNovo then
+  begin
+    bFechando := false;
+    bSaiuNoCandle := false;
+    if bTinhaPos and (not bPos) then bSaiuNoCandle := true;
+    bTinhaPos := bPos;
+    if bPos then iBarras := iBarras + 1 else iBarras := 0;
+
+    if not bPos then
+    begin
+      fAutoRes := AutomationResult(false);
+      if not bIniciou then
+      begin
+        fAutoAnt := fAutoRes;
+        fPicoRes := fAutoRes;
+        bIniciou := true;
+      end;
+      if fAutoRes < fAutoAnt then iPerdasSeguidas := iPerdasSeguidas + 1
+      else if fAutoRes > fAutoAnt then iPerdasSeguidas := 0;
+      fAutoAnt := fAutoRes;
+      if fAutoRes > fPicoRes then fPicoRes := fAutoRes;
+      if (LimiteDrawdownReais > 0) and ((fPicoRes - fAutoRes) >= LimiteDrawdownReais) then bHalt := true;
+      if (MaxPerdasSeguidas > 0) and (iPerdasSeguidas >= MaxPerdasSeguidas) then bHalt := true;
+    end;
+    if (LimitePerdaDiaReais > 0) and (DailyResult(true) <= -LimitePerdaDiaReais) then bBloqueioDia := true;
+  end;
+
+  // ==========================================================================
+  // M5 + M7. SAIDAS E COBERTURA (posicao aberta)
+  // Prioridade: risco > fim da janela > tempo > dia inseguro > rede de seguranca.
+  // O stop e o alvo sao um OCO (ToCover) reenviado a cada execucao.
+  // Break-even (opcional): o lucro maximo e medido no fechamento de cada candle
+  // depois da entrada; o stop novo vale a partir do candle seguinte.
+  // ==========================================================================
+  if bPos then
+  begin
+    if bComprado then fBase := BuyPrice else fBase := SellPrice;
+
+    if bNovo then
+    begin
+      if iBarras >= 1 then
+      begin
+        if bComprado then fFav := High - fBase else fFav := fBase - Low;
+        if fFav > fMFE then fMFE := fFav;
+      end;
+
+      bFecharAgora := false;
+      if bHalt or bBloqueioDia then bFecharAgora := true;
+      if fMinFe >= HoraFim * 60 then bFecharAgora := true;
+      if (MaxBarrasEmPosicao > 0) and (iBarras >= MaxBarrasEmPosicao) then bFecharAgora := true;
+      if not bDiaSeguro then bFecharAgora := true;
+
+      // rede de seguranca: o stop em vigor foi furado e a ordem nao executou (gap)
+      if (iBarras >= 1) and (not bFecharAgora) then
+      begin
+        fStopNivel := NivelStop(bComprado, bBEAtivo, fBase, StopLoss, BEOffsetPts);
+        if bComprado and (Low <= fStopNivel - FolgaStopPts) then bFecharAgora := true;
+        if bVendido and (High >= fStopNivel + FolgaStopPts) then bFecharAgora := true;
+      end;
+
+      if bFecharAgora then
+      begin
+        if not ModoDiagnostico then ClosePosition;
+        bFechando := true;
+        bTinhaPos := false;
+        iBarras := 0;
+        ConsoleLog("[SAIDA] fechando a mercado | data=" + iData + " candle=" + iHHMM, RGB(255, 200, 0));
+      end
+      else
+      begin
+        if (BEGatilhoPts > 0) and (not bBEAtivo) and (iBarras >= 1) and (fMFE >= BEGatilhoPts) then bBEAtivo := true;
+      end;
+    end;
+
+    if (not bFechando) and (not ModoDiagnostico) then
+    begin
+      fStopNivel := NivelStop(bComprado, bBEAtivo, fBase, StopLoss, BEOffsetPts);
+      if bComprado then
+      begin
+        SellToCoverLimit(ArredTick(fBase + TakeProfit, TickPontos));
+        SellToCoverStop(ArredTick(fStopNivel, TickPontos), ArredTick(fStopNivel - FolgaStopPts, TickPontos));
+      end;
+      if bVendido then
+      begin
+        BuyToCoverLimit(ArredTick(fBase - TakeProfit, TickPontos));
+        BuyToCoverStop(ArredTick(fStopNivel, TickPontos), ArredTick(fStopNivel + FolgaStopPts, TickPontos));
+      end;
+    end;
+  end;
+
+  // ==========================================================================
+  // M4 + M6 + M7. ENTRADA (so no fechamento do candle, sem posicao)
+  // ==========================================================================
+  if bNovo and (not bPos) then
+  begin
+    bParamsRef := (ForcaMinimaForte = 70.0) and (CandlesFortesSeq = 4) and (HoraInicio = 9)
+                  and (HoraFim = 12) and (StopLoss = 300.0) and (TakeProfit = 360.0)
+                  and (MaxBarrasEmPosicao = 6) and (BEGatilhoPts = 0) and (TipoAtivo = 1);
+    bPodeOperar := HabilitarOperacoes and (not bHalt) and (not bBloqueioDia) and (bParamsRef or ConfirmoValidacaoLab);
+
+    if (not (bParamsRef or ConfirmoValidacaoLab)) and (iAvisoLock <> iData) then
+    begin
+      iAvisoLock := iData;
+      ConsoleLog("[TRAVA] parametros diferentes da referencia V20: rode o laboratorio e marque ConfirmoValidacaoLab(true) para operar.", RGB(255, 80, 80));
+    end;
+
+    if bPodeOperar and bJanela and bDiaSeguro and (fMultContexto > 0) and (fMinFe < HoraFim * 60) and (not bSaiuNoCandle) then
+    begin
+      if (StopLoss > 0) and (PontoValorReais > 0) then
+        fQtd := Floor(CapitalReais * (RiscoPorcentagem / 100.0) / (StopLoss * PontoValorReais))
+      else
+        fQtd := 1;
+      fQtd := Floor(fQtd * fMultContexto);
+      if fQtd < 1 then fQtd := 1;
+      if fQtd > MaxContratos then fQtd := MaxContratos;
+
+      if iSeqCompra >= CandlesFortesSeq then
+      begin
+        if ModoDiagnostico then
+          ConsoleLog("[SINAL-DIAG] COMPRA | data=" + iData + " candle=" + iHHMM + " seq=" + iSeqCompra, RGB(0, 200, 0))
+        else
+        begin
+          BuyAtMarket(fQtd);
+          bTinhaPos := true;
+          iBarras := 0;
+          fMFE := 0;
+          bBEAtivo := false;
+          ConsoleLog("[ENTRADA] COMPRA qtd=" + FloatToString(fQtd, 0) + " | data=" + iData + " candle=" + iHHMM + " seq=" + iSeqCompra + " F=" + FloatToString(fForca, 1), RGB(0, 200, 0));
+        end;
+      end
+      else if iSeqVenda >= CandlesFortesSeq then
+      begin
+        if ModoDiagnostico then
+          ConsoleLog("[SINAL-DIAG] VENDA | data=" + iData + " candle=" + iHHMM + " seq=" + iSeqVenda, RGB(220, 0, 0))
+        else
+        begin
+          SellShortAtMarket(fQtd);
+          bTinhaPos := true;
+          iBarras := 0;
+          fMFE := 0;
+          bBEAtivo := false;
+          ConsoleLog("[ENTRADA] VENDA qtd=" + FloatToString(fQtd, 0) + " | data=" + iData + " candle=" + iHHMM + " seq=" + iSeqVenda + " F=" + FloatToString(fForca, 1), RGB(220, 0, 0));
+        end;
+      end;
+    end;
+  end;
+
+  // ==========================================================================
+  // fim da execucao: so o primeiro processamento do candle avanca a memoria
+  // ==========================================================================
+  if bNovo then
+  begin
+    iZonaAnterior := iZonaAtual;
+    iDataAnt := iData;
+    iHHMMAnt := iHHMM;
+  end;
+end;
