@@ -15,7 +15,9 @@
 | Outro ativo (WDO) | A direção não se repete (após 4 fortes, o candle seguinte segue em 43,8% das vezes, n = 105). O payoff do WDO não foi medido: perfil sem calibrar (I03) |
 | O gatilho vale mais que entrada ao acaso? | **Sim, nesta amostra** (T07): entrada sorteada com a mesma saída perde 27 pts por trade; o candidato ganha 63,8 (percentil 99,4). Sem correção pelas variantes olhadas |
 | Com 2026 junto (T12) | 102 trades, PF 1,44, 53,8 pts por trade, mas edge_p −0,63 pp: G2 continua falhando |
-| Próximo passo | compilar no Profit (T10) e G6a (T11); em paralelo, aumentar a frequência com a mesma regra (T13) |
+| Outros tempos gráficos (T13) | **Não replicou.** Mesma regra em 5, 10 e 20 min perde com custo (PF 0,98, 0,95 e 0,76); 30 e 60 min quase não dão sinal |
+| Leitura | três tentativas de replicação (2026, WDO, outros tempos gráficos) e nenhuma confirmou. O resultado do 15 min é mais provável seleção que vantagem |
+| Próximo passo | decidir (D06): a regra de 4 fortes fica só como estudo; um robô operável precisa de outra hipótese de lado |
 
 Configuração congelada: a do `FORCA_WIN_V21.ntsl` como está (D01). Nenhum parâmetro foi ajustado depois de ver os dados.
 
@@ -55,11 +57,11 @@ Comandos a partir da raiz do repo, com `L=motores/M01_fma_forca/robo_modular/for
 | T09 | 2026-12-03 | replicação do lado no WDO (Fato A) | outro ativo, sem ajuste | `python $L tudo --perfil WDO --dados` (três `WDOFUT_F_0_15min.csv`) | mesmo sinal do WIN | após 4 fortes: segue 43,8% (n = 105); 4 ou mais: 50,0% (n = 154) | **NÃO REPLICOU** | payoff do WDO inválido nesta rodada (I03); não usar |
 | T07 | 2026-12-03 | nulo de **entrada aleatória** com a mesma saída: N1 = candle e lado sorteados; N2 = candle sorteado, lado do corpo do candle. Mesmo ano e mesma hora dos trades reais, 2.000 repetições | T03 falhou e T04 deu lucro: o resultado podia vir da saída, não do gatilho (`docs/01_CONVENCOES.md` §4) | `python motores/M01_fma_forca/robo_modular/codigo/t07_nulo_entrada.py` | média do candidato acima do p95 de N1 e de N2 em 2020–2025 | candidato 63,8 pts por trade (acerto 58,5%); N1: média −27,1, p95 +32,2, acerto 43,3%; N2: média −25,4, p95 +33,1; percentil 99,4 e 99,2 (p 0,0065 e 0,0085). Com 2026: 53,8 contra p95 de +29,0 e +28,6 | **PASSOU** | o gatilho acrescenta sobre o acaso nesta amostra. O p **não** está corrigido pelas 81 variantes olhadas; não substitui confirmação em dado novo |
 | T12 | 2026-12-03 | G0–G5 com 2020–2025 e 2026 juntos | completar os 100 trades do G2 com dado novo, sem mudar a regra | `tudo` com os cinco CSVs | os do T04 | 102 trades; PF 1,44; **edge_p −0,63 pp**; 6/7 anos; 53,8 pts por trade; 17,7 trades por ano; G3 p ajustado 0,0315; fora da amostra PF 1,14 | **INCONCLUSIVO** (G1 e G2 falham) | o n passou e o edge_p caiu abaixo de zero: falta evidência, não parâmetro |
-| T13 | — | mesma regra em outros tempos gráficos e horários, sem reajuste | 18 trades por ano não provam nem pagam | a definir, com critério escrito antes | — | — | **PENDENTE** | — |
+| T13 | 2026-12-03 | mesma regra em 5, 10, 20, 30 e 60 min e em 2014–2019, sem reajuste (stop = 300/346 × range mediano; alvo = 1,2 × stop), com nulo de entrada sorteada | 18 trades por ano não provam nem pagam; e regra que só existe num tempo gráfico é suspeita de seleção | `python motores/M01_fma_forca/robo_modular/codigo/t13_tempos_graficos.py` | por linha: n ≥ 30, média com custo > 0 e acima do p95 do nulo | 5 min (72 trades): −1,5 pts por trade, PF 0,98; 10 min (100): −5,8, PF 0,95; 20 min (77): −48,1, PF 0,76; 30 min: 11 trades; 60 min: nenhum sinal; 2014–2019: 1 trade em 30 min, 10 em 20 min (2018–2019) | **NÃO REPLICOU** | só o 15 min dá lucro, e os vizinhos (10 e 20 min, mesmo período) perdem: reforça R01. Regra não promovida (D06) |
 | T10 | — | compilar o NTSL e 1 pregão com `ModoDiagnostico` | o código nunca rodou no Profit | Profit | compila; formato de `Time()` e reprocessamento respondidos | — | **PENDENTE** | bloqueia G6a |
 | T11 | — | G6a: backtest do Profit × `espelho` no mesmo período | o robô faz o que o laboratório mediu? | `python $L espelho --perfil WIN --dados $CSV --custo ideal --csv esperados.csv` | 0 diferenças de sinal, lado e candle de saída | — | **PENDENTE** | — |
 
-Relatórios gerados (não editar à mão): [`analises/relatorio_WIN_2020-2025.md`](analises/relatorio_WIN_2020-2025.md) (T01, T03–T06), [`analises/relatorio_WIN_2026.md`](analises/relatorio_WIN_2026.md) (T08), [`analises/relatorio_WIN_2020-2026.md`](analises/relatorio_WIN_2020-2026.md) (T12) e [`analises/T07_nulo_entrada.md`](analises/T07_nulo_entrada.md) (T07).
+Relatórios gerados (não editar à mão): [`analises/relatorio_WIN_2020-2025.md`](analises/relatorio_WIN_2020-2025.md) (T01, T03–T06), [`analises/relatorio_WIN_2026.md`](analises/relatorio_WIN_2026.md) (T08), [`analises/relatorio_WIN_2020-2026.md`](analises/relatorio_WIN_2020-2026.md) (T12) [`analises/T07_nulo_entrada.md`](analises/T07_nulo_entrada.md) (T07) e [`analises/T13_tempos_graficos.md`](analises/T13_tempos_graficos.md) (T13).
 
 ## 4. Decisions
 
@@ -69,6 +71,7 @@ Relatórios gerados (não editar à mão): [`analises/relatorio_WIN_2020-2025.md
 | D02 | 2026-12-03 | Não trocar para o melhor da grade (SL 300, RR 1,0, 8 candles) | a diferença para o candidato (PF 1,61 contra 1,55) é menor que o ruído de 94 trades; vira hipótese nova se alguém quiser testar |
 | D03 | 2026-12-03 | Não usar alvo curto ("ganhar pouco e sempre") | RR 0,5 acerta 72% mas o PF cai para 1,29 e o edge_p fica negativo (−4,5 pp): acerta mais e ganha menos |
 | D04 | 2026-12-03 | Nada de dinheiro real nem aumento de contratos | veredito INCONCLUSIVO; 2026 não confirmou; T10 e T11 pendentes |
+| D06 | 2026-12-03 | A regra de 4 candles fortes **não segue para dinheiro real**; G6 no simulador só serve para validar a mecânica do robô (ordens, calendário, limites) | T08, T09 e T13: nenhuma replicação confirmou; lucro restrito a um tempo gráfico |
 | D05 | 2026-12-03 | A decisão do repositório em `docs/05_TRILHA_ROBO.md` não muda | esta regra ainda não tem hipótese congelada nem linha em `docs/registro/analises.csv` |
 
 ## 5. Assumptions
@@ -98,7 +101,7 @@ Relatórios gerados (não editar à mão): [`analises/relatorio_WIN_2020-2025.md
 
 | ID | Probabilidade | Impacto | Risco | Mitigação |
 |---|---|---|---|---|
-| R01 | Alta | Alto | o edge ser fruto de seleção: 2026 e WDO não confirmaram | T07; novo export de 2026; não operar real |
+| R01 | Alta | Alto | o edge ser fruto de seleção: 2026, WDO e os outros tempos gráficos (T13) não confirmaram | não operar real; qualquer regra nova nasce com hipótese e conjunto de confirmação escritos antes |
 | R02 | Média | Alto | custo real acima de `base` zera a margem | medir no G7 com 1 contrato |
 | R03 | Alta | Médio | 18 trades por ano: anos no prejuízo em 1 de cada 5 mesmo com o edge medido; evidência nova demora anos | não ler semanas ou meses isolados; limites da P11 |
 | R04 | Média | Médio | robô e laboratório divergirem na execução | G6a antes de qualquer ordem |
