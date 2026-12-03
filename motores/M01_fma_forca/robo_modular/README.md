@@ -38,7 +38,7 @@ Só séries padrão: nunca `*_alt` (`dados/README.md`). O `relatorio.md` sai do 
 |---|---|
 | Laboratório | `autoteste`: 33 verificações, 0 falhas |
 | Leitura dos dados do repo | `diag` nos três `WINFUT_F_0_15min.csv` leu 47.787 candles, de 2020-11-03 a 2025-12-30: 1.286 pregões, 5,16 anos, mediana de 38 candles por dia. O total coincide com o tamanho da amostra citado nos relatórios do candidato |
-| G0 a G5 com esses dados | **não rodados** (é a "semana 0" do cap. 14 do manual) |
+| G0 a G5 com esses dados | rodados em 03/12/2026: **INCONCLUSIVO** (G1 e G2 falharam; 2026 não confirmou). Detalhe e auditoria por parte do robô em [`RAID_LOG.md`](RAID_LOG.md) |
 | G6a, G6b, G7 | não iniciados |
 
 Os números do candidato (101 trades, acerto 57,4%, PF 1,69, +7.378 pts) vêm de relatórios anteriores, sem custos, antes da correção FIX1 e sem ajuste por seleção. Com K = 81 variantes olhadas, o p ajustado é ≈ 0,28 (comando `matematica --K 81`).

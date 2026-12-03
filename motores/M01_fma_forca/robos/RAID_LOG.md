@@ -2,6 +2,7 @@
 
 > **RAID** = Risks · Assumptions · Issues · Decisions
 > Atualizar a cada mudança de lógica, parâmetro ou comportamento de saída.
+> O robô modular V21 tem RAID log próprio, com controle por parte e registro de testes: [`../robo_modular/RAID_LOG.md`](../robo_modular/RAID_LOG.md).
 
 ---
 
